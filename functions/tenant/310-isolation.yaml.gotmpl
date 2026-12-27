@@ -1,0 +1,94 @@
+# code: language=yaml
+#
+# Tenant isolation guardrails — only when spec.isolation.enabled and/or
+# spec.quotas.enabled (or lifecycle lockdown requires a pods: "0" quota).
+#
+# NetworkPolicy always lands in the tenant's primary namespace.
+# ResourceQuota + LimitRange land in the primary namespace only when
+# Capsule is disabled; with Capsule enabled those limits are written onto
+# the Capsule Tenant CR (300-capsule-tenant) so every tenant namespace
+# inherits them.
+#
+
+{{- if $state.isolation.enabled }}
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-network-policy
+  annotations:
+    {{ setResourceNameAnnotation "isolation-network-policy" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    manifest:
+      apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata:
+        name: {{ printf "%s-tenant-isolation" $state.name | quote }}
+        namespace: {{ $state.perTenantNamespace | quote }}
+        labels:
+          hops.ops.com.ai/managed: "true"
+          hops.ops.com.ai/tenant: {{ $state.name | quote }}
+      spec: {{ $state.isolation.networkPolicySpec | toJson }}
+  providerConfigRef:
+    name: {{ $state.providerConfigRefs.kubernetes.name | quote }}
+    kind: {{ $state.providerConfigRefs.kubernetes.kind | quote }}
+{{- end }}
+
+{{- if and $state.quotas.apply (not $state.capsule.enabled) }}
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-resource-quota
+  annotations:
+    {{ setResourceNameAnnotation "isolation-resource-quota" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    manifest:
+      apiVersion: v1
+      kind: ResourceQuota
+      metadata:
+        name: {{ printf "%s-tenant-quota" $state.name | quote }}
+        namespace: {{ $state.perTenantNamespace | quote }}
+        labels:
+          hops.ops.com.ai/managed: "true"
+          hops.ops.com.ai/tenant: {{ $state.name | quote }}
+      spec:
+        hard: {{ $state.quotas.resourceQuotaHard | toJson }}
+  providerConfigRef:
+    name: {{ $state.providerConfigRefs.kubernetes.name | quote }}
+    kind: {{ $state.providerConfigRefs.kubernetes.kind | quote }}
+{{- end }}
+
+{{- if and $state.quotas.enabled (not $state.capsule.enabled) }}
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-limit-range
+  annotations:
+    {{ setResourceNameAnnotation "isolation-limit-range" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    manifest:
+      apiVersion: v1
+      kind: LimitRange
+      metadata:
+        name: {{ printf "%s-tenant-limits" $state.name | quote }}
+        namespace: {{ $state.perTenantNamespace | quote }}
+        labels:
+          hops.ops.com.ai/managed: "true"
+          hops.ops.com.ai/tenant: {{ $state.name | quote }}
+      spec:
+        limits: {{ $state.quotas.limitRangeLimits | toJson }}
+  providerConfigRef:
+    name: {{ $state.providerConfigRefs.kubernetes.name | quote }}
+    kind: {{ $state.providerConfigRefs.kubernetes.kind | quote }}
+{{- end }}

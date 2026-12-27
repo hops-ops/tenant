@@ -30,6 +30,14 @@ spec:
           {{- if $state.capsule.enabled }}
           capsule.clastix.io/tenant: {{ $state.name | quote }}
           {{- end }}
+          {{- if $state.lifecycle.locked }}
+          hops.ops.com.ai/lifecycle-state: {{ $state.lifecycle.state | quote }}
+          {{- end }}
+        {{- if $state.lifecycle.archived }}
+        annotations:
+          hops.ops.com.ai/archived: "true"
+          hops.ops.com.ai/offboarding: "export-before-delete"
+        {{- end }}
   providerConfigRef:
     name: {{ $state.providerConfigRefs.kubernetes.name | quote }}
     kind: {{ $state.providerConfigRefs.kubernetes.kind | quote }}

@@ -77,6 +77,161 @@
 {{- $capsuleUserGroups := $capsuleSpec.userGroups | default (list "tenant-admin") }}
 
 # ==============================================================================
+# Lifecycle
+# ==============================================================================
+{{- $lifecycleSpec := $spec.lifecycle | default dict }}
+{{- $lifecycleState := $lifecycleSpec.state | default "active" }}
+{{- $lifecycleLocked := or (eq $lifecycleState "suspended") (eq $lifecycleState "archived") }}
+{{- $lifecycleArchived := eq $lifecycleState "archived" }}
+
+# ==============================================================================
+# Argo CD AppProject
+# ==============================================================================
+{{- $argocdSpec := $spec.argocd | default dict }}
+{{- $argocdEnabled := $argocdSpec.enabled | default false }}
+{{- $argocdNamespace := $argocdSpec.namespace | default "argocd" }}
+{{- $argocdSourceRepos := $argocdSpec.sourceRepos | default (list) }}
+{{- $argocdDestinations := $argocdSpec.destinations | default (list) }}
+{{- if eq (len $argocdDestinations) 0 }}
+  {{- $argocdDestinations = list (dict
+    "namespace" $perTenantNamespace
+    "server" "https://kubernetes.default.svc"
+  ) }}
+{{- end }}
+{{- if $lifecycleLocked }}
+  {{- $argocdDestinations = list }}
+{{- end }}
+{{- $argocdClusterWhitelist := $argocdSpec.clusterResourceWhitelist | default (list) }}
+{{- $argocdNamespaceWhitelist := $argocdSpec.namespaceResourceWhitelist | default (list) }}
+{{- if eq (len $argocdNamespaceWhitelist) 0 }}
+  {{- $argocdNamespaceWhitelist = list (dict "group" "*" "kind" "*") }}
+{{- end }}
+{{- $argocdRoles := $argocdSpec.roles | default (list) }}
+{{- if eq (len $argocdRoles) 0 }}
+  {{- $adminRoleKey := "tenant-admin" }}
+  {{- $memberRoleKey := "tenant-member" }}
+  {{- if gt (len $zitadelDefaultRoles) 0 }}
+    {{- $adminRoleKey = (index $zitadelDefaultRoles 0).key }}
+  {{- end }}
+  {{- if gt (len $zitadelDefaultRoles) 1 }}
+    {{- $memberRoleKey = (index $zitadelDefaultRoles 1).key }}
+  {{- end }}
+  {{- $argocdRoles = list
+    (dict
+      "name" $adminRoleKey
+      "description" "Tenant admin — full application control inside this AppProject"
+      "groups" (list (printf "%s:%s" $zitadelOrgName $adminRoleKey))
+      "policies" (list
+        (printf "p, proj:%s:%s, applications, *, %s/*, allow" $name $adminRoleKey $name)
+        (printf "p, proj:%s:%s, logs, get, %s/*, allow" $name $adminRoleKey $name)
+        (printf "p, proj:%s:%s, exec, create, %s/*, allow" $name $adminRoleKey $name)
+      )
+    )
+    (dict
+      "name" $memberRoleKey
+      "description" "Tenant member — read-only application access inside this AppProject"
+      "groups" (list (printf "%s:%s" $zitadelOrgName $memberRoleKey))
+      "policies" (list
+        (printf "p, proj:%s:%s, applications, get, %s/*, allow" $name $memberRoleKey $name)
+      )
+    )
+  }}
+{{- end }}
+
+# ==============================================================================
+# Isolation / NetworkPolicy
+# ==============================================================================
+{{- $isolationSpec := $spec.isolation | default dict }}
+{{- $isolationEnabled := $isolationSpec.enabled | default false }}
+{{- $isolationExtraNamespaces := $isolationSpec.extraAllowedNamespaces | default (list) }}
+{{- $isolationExtraCIDRs := $isolationSpec.extraAllowedCIDRs | default (list) }}
+{{- $isolationIstioNamespaces := $isolationSpec.istioNamespaces | default (list "istio-system" "istio-ingress") }}
+{{- $isolationDnsNamespace := $isolationSpec.dnsNamespace | default "kube-system" }}
+
+{{- $ingressFrom := list (dict "podSelector" dict) }}
+{{- $ingressFrom = append $ingressFrom (dict
+  "namespaceSelector" (dict
+    "matchLabels" (dict "hops.ops.com.ai/tenant" $name)
+  )
+) }}
+{{- range $ns := $isolationIstioNamespaces }}
+  {{- $ingressFrom = append $ingressFrom (dict
+    "namespaceSelector" (dict
+      "matchLabels" (dict "kubernetes.io/metadata.name" $ns)
+    )
+  ) }}
+{{- end }}
+{{- range $ns := $isolationExtraNamespaces }}
+  {{- $ingressFrom = append $ingressFrom (dict
+    "namespaceSelector" (dict
+      "matchLabels" (dict "kubernetes.io/metadata.name" $ns)
+    )
+  ) }}
+{{- end }}
+{{- range $cidr := $isolationExtraCIDRs }}
+  {{- $ingressFrom = append $ingressFrom (dict
+    "ipBlock" (dict "cidr" $cidr)
+  ) }}
+{{- end }}
+{{- $networkPolicySpec := dict
+  "podSelector" dict
+  "policyTypes" (list "Ingress" "Egress")
+  "ingress" (list (dict "from" $ingressFrom))
+  "egress" (list
+    (dict
+      "to" (list (dict
+        "namespaceSelector" (dict
+          "matchLabels" (dict "kubernetes.io/metadata.name" $isolationDnsNamespace)
+        )
+      ))
+      "ports" (list
+        (dict "protocol" "UDP" "port" 53)
+        (dict "protocol" "TCP" "port" 53)
+      )
+    )
+    (dict)
+  )
+}}
+
+# ==============================================================================
+# Quotas / LimitRange
+# ==============================================================================
+{{- $quotasSpec := $spec.quotas | default dict }}
+{{- $quotasEnabled := $quotasSpec.enabled | default false }}
+{{- $quotaHard := merge (dict) ($quotasSpec.resourceQuota | default dict) }}
+{{- if eq (len $quotaHard) 0 }}
+  {{- $quotaHard = dict
+    "pods" "20"
+    "requests.cpu" "2"
+    "requests.memory" "4Gi"
+    "limits.cpu" "4"
+    "limits.memory" "8Gi"
+    "persistentvolumeclaims" "10"
+    "services" "20"
+    "secrets" "50"
+    "configmaps" "50"
+  }}
+{{- end }}
+{{- if $lifecycleLocked }}
+  {{- $_ := set $quotaHard "pods" "0" }}
+{{- end }}
+{{- $limitRangeLimits := $quotasSpec.limitRange | default (list) }}
+{{- if eq (len $limitRangeLimits) 0 }}
+  {{- $limitRangeLimits = list (dict
+    "type" "Container"
+    "default" (dict "cpu" "500m" "memory" "512Mi")
+    "defaultRequest" (dict "cpu" "100m" "memory" "128Mi")
+    "min" (dict "cpu" "50m" "memory" "64Mi")
+    "max" (dict "cpu" "2" "memory" "4Gi")
+  ) }}
+{{- end }}
+{{- $applyQuotas := or $quotasEnabled $lifecycleLocked }}
+{{- $quotaEnforcement := "namespace" }}
+{{- if $capsuleEnabled }}
+  {{- $quotaEnforcement = "capsule" }}
+{{- end }}
+
+# ==============================================================================
 # Accounts / Billing — pass-through
 # ==============================================================================
 {{- $accounts := $spec.accounts | default dict }}
@@ -154,6 +309,39 @@
   "capsule" (dict
     "enabled" $capsuleEnabled
     "userGroups" $capsuleUserGroups
+  )
+
+  "argocd" (dict
+    "enabled" $argocdEnabled
+    "namespace" $argocdNamespace
+    "sourceRepos" $argocdSourceRepos
+    "destinations" $argocdDestinations
+    "clusterResourceWhitelist" $argocdClusterWhitelist
+    "namespaceResourceWhitelist" $argocdNamespaceWhitelist
+    "roles" $argocdRoles
+  )
+
+  "isolation" (dict
+    "enabled" $isolationEnabled
+    "extraAllowedNamespaces" $isolationExtraNamespaces
+    "extraAllowedCIDRs" $isolationExtraCIDRs
+    "istioNamespaces" $isolationIstioNamespaces
+    "dnsNamespace" $isolationDnsNamespace
+    "networkPolicySpec" $networkPolicySpec
+  )
+
+  "quotas" (dict
+    "enabled" $quotasEnabled
+    "apply" $applyQuotas
+    "enforcement" $quotaEnforcement
+    "resourceQuotaHard" $quotaHard
+    "limitRangeLimits" $limitRangeLimits
+  )
+
+  "lifecycle" (dict
+    "state" $lifecycleState
+    "locked" $lifecycleLocked
+    "archived" $lifecycleArchived
   )
 
   "accounts" $accounts

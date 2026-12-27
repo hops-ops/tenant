@@ -23,10 +23,11 @@ spec:
   description: |
     Tenant — platform business-object XRD. Composes a per-Tenant Namespace
     plus the Zitadel identity scaffolding (Org + default Project + default
-    Roles) and (optionally) a Capsule Tenant CR for K8s isolation. Foundation
-    refs are echoed in status but not composed. Operators add additional
-    Zitadel Projects/Roles or analytics resources via raw provider MRs in
-    the per-Tenant namespace.
+    Roles) and (optionally) a Capsule Tenant CR for K8s isolation. Hosted
+    offerings may opt in to an Argo CD AppProject, isolation NetworkPolicy
+    and quotas, and lifecycle states. Foundation refs are echoed in status
+    but not composed. Operators add additional Zitadel Projects/Roles or
+    analytics resources via raw provider MRs in the per-Tenant namespace.
   license: Apache-2.0
   maintainer: Patrick Lee Scott <pat@patscott.io>
   readme: |

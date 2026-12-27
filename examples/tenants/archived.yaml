@@ -1,0 +1,28 @@
+# Archived hosted Tenant — same lockdown as suspended, plus annotations
+# and status marking the tenant for offboarding/export. Nothing is deleted.
+apiVersion: hops.ops.com.ai/v1alpha1
+kind: Tenant
+metadata:
+  name: ops-com-ai
+  namespace: default
+spec:
+  clusterName: pat-local
+  type: business
+  display:
+    name: "ops.com.ai"
+    primaryDomain: ops.com.ai
+  identity:
+    zitadel: {}
+  capsule:
+    enabled: true
+    userGroups: [tenant-admin]
+  argocd:
+    enabled: true
+    sourceRepos:
+      - https://github.com/hops-ops/ops-com-ai.git
+  isolation:
+    enabled: true
+  quotas:
+    enabled: true
+  lifecycle:
+    state: archived

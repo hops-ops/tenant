@@ -37,6 +37,26 @@ status:
     {{- if $state.capsule.enabled }}
     tenantName: {{ $state.name | quote }}
     {{- end }}
+  {{- if $state.argocd.enabled }}
+  argocd:
+    enabled: true
+    projectName: {{ $state.name | quote }}
+    namespace: {{ $state.argocd.namespace | quote }}
+  {{- end }}
+  {{- if $state.isolation.enabled }}
+  isolation:
+    enabled: true
+  {{- end }}
+  {{- if or $state.quotas.enabled $state.lifecycle.locked }}
+  quotas:
+    enabled: {{ $state.quotas.enabled }}
+    enforcement: {{ $state.quotas.enforcement | quote }}
+  {{- end }}
+  {{- if ne $state.lifecycle.state "active" }}
+  lifecycle:
+    state: {{ $state.lifecycle.state | quote }}
+    archived: {{ $state.lifecycle.archived }}
+  {{- end }}
   {{- if $state.accounts }}
   accounts: {{ $state.accounts | toJson }}
   {{- end }}

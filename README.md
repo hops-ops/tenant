@@ -43,6 +43,10 @@ spec:
 | OpenPanel `Organization` | provider-openpanel | when `analytics.openpanel.enabled: true` |
 | OpenPanel default `Project` | provider-openpanel | when `analytics.openpanel.enabled: true` and `analytics.openpanel.defaultProject.skip: false` |
 | Capsule `Tenant` CR | provider-kubernetes Object | when `capsule.enabled: true` |
+| Argo CD `AppProject` | provider-kubernetes Object | when `argocd.enabled: true` |
+| `NetworkPolicy` (primary namespace) | provider-kubernetes Object | when `isolation.enabled: true` |
+| `ResourceQuota` + `LimitRange` | provider-kubernetes Object | when `quotas.enabled: true` and Capsule is disabled |
+| Capsule `resourceQuotas` / `limitRanges` / `networkPolicies` | Capsule Tenant spec | when Capsule is enabled and quotas/isolation are opted in |
 
 Multi-iteration convergence (per [[feedback_crossplane_composition_gates]]):
 1. **Iter 1**: Namespace + Zitadel Org + OpenPanel Org + (optional) Capsule Tenant
@@ -96,6 +100,53 @@ Override explicitly when the convention doesn't fit (e.g., bring-your-own Zitade
 - `examples/tenants/standard.yaml` — full Tenant with identity + analytics + capsule + Foundation echo
 - `examples/tenants/adopt.yaml` — adopts the existing pat-local `tenant-platform` Zitadel Org
 - `examples/tenants/minimal.yaml` — Zitadel-only personal-brand Tenant (`pat-brand`); no analytics, no capsule
+- `examples/tenants/hosted.yaml` — hosted multi-tenant Tenant with Argo CD AppProject, isolation, quotas, and `lifecycle.state: active`
+- `examples/tenants/suspended.yaml` — hosted Tenant with `lifecycle.state: suspended`
+- `examples/tenants/archived.yaml` — hosted Tenant with `lifecycle.state: archived`
+
+## Hosted multi-tenant opt-in fields
+
+These fields are off / `active` by default. Existing Tenant manifests that omit them render the same composed resources as before.
+
+### Argo CD AppProject (`spec.argocd`)
+
+Set `spec.argocd.enabled: true` to compose an `argoproj.io/v1alpha1` `AppProject` through `provider-kubernetes`, in `spec.argocd.namespace` (default `argocd`).
+
+| Field | Default | Notes |
+|---|---|---|
+| `enabled` | `false` | When false or unset, no Argo CD resources are rendered |
+| `namespace` | `argocd` | Namespace that holds the AppProject |
+| `sourceRepos` | `[]` | Empty denies every Git source. Set `["*"]` only when that tenant is explicitly trusted |
+| `destinations` | tenant primary namespace on `https://kubernetes.default.svc` | Cleared while the tenant is suspended or archived |
+| `clusterResourceWhitelist` | `[]` | Blocks cluster-scoped kinds (ClusterRole, CRD, Namespace, …) |
+| `namespaceResourceWhitelist` | `[{group: "*", kind: "*"}]` | Namespaced kinds only; destinations stay tenant-scoped |
+| `roles` | tenant-admin + tenant-member | Groups use the Zitadel claim format `<orgName>:<roleKey>` |
+
+**RBAC / Zitadel group mapping.** Default AppProject roles bind groups such as `ops-com-ai:tenant-admin` and `ops-com-ai:tenant-member`. Capsule owners already use that same `<org>:<role>` claim. Map those Zitadel groups onto Argo CD RBAC (`argocd-rbac-cm` `policy.csv` / scopes) so admin/member grants match AppProject permissions. This XRD annotates the AppProject with `hops.ops.com.ai/argocd-rbac-note` and does not compose Argo CD ConfigMaps.
+
+### Isolation and quotas (`spec.isolation` / `spec.quotas`)
+
+Set `spec.isolation.enabled: true` to compose a default `NetworkPolicy` in the tenant's primary namespace:
+
+- allow same-namespace traffic
+- allow ingress from other namespaces labeled `hops.ops.com.ai/tenant=<name>`
+- allow Istio ingress / mesh gateway namespaces (`istio-system`, `istio-ingress`; override with `isolation.istioNamespaces`)
+- allow extra namespaces (`isolation.extraAllowedNamespaces`) and CIDRs (`isolation.extraAllowedCIDRs`)
+- allow DNS egress (UDP/TCP 53) to `kube-system` (`isolation.dnsNamespace`), plus unrestricted remaining egress so tenant workloads can still reach cluster APIs
+
+Set `spec.quotas.enabled: true` to apply a default `ResourceQuota` and `LimitRange` (override with `quotas.resourceQuota` / `quotas.limitRange`).
+
+**Capsule-native enforcement.** Capsule v0.16.1 (the tenant-stack default) inherits `Tenant.spec.resourceQuotas`, `spec.limitRanges`, and `spec.networkPolicies` into every namespace created in the Tenant. When `capsule.enabled: true`, this composition writes those Capsule fields so tenant-created namespaces pick up the same guardrails automatically. The primary-namespace `NetworkPolicy` Object is still composed so the first namespace is isolated even before Capsule reconciliation. When Capsule is disabled, `ResourceQuota` and `LimitRange` Objects are composed in the primary namespace instead.
+
+### Lifecycle (`spec.lifecycle.state`)
+
+| State | Behavior |
+|---|---|
+| `active` (default, or omitted) | Identical to today's Tenant composition |
+| `suspended` | Namespaces and the Zitadel Org stay in place. Compute/deployability is locked: Capsule `spec.cordoned: true` and `spec.preventDeletion: true` when Capsule is enabled (Capsule 0.16 cordon rejects CREATE/UPDATE/DELETE by Capsule users), ResourceQuota `pods: "0"`, and Argo CD AppProject destinations cleared when Argo CD is enabled |
+| `archived` | Same lockdown as `suspended`, plus `hops.ops.com.ai/archived` / `hops.ops.com.ai/offboarding: export-before-delete` annotations and `status.lifecycle` so operators can export before any later destructive offboarding. Nothing is deleted |
+
+`spec.cordoned` on Capsule 0.16.1 is a freeze, not a quota. This composition pairs it with `pods: "0"` so new pods cannot be admitted after the freeze. Suspension never deletes the namespace or the Zitadel Org.
 
 ## References
 

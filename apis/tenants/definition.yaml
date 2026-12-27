@@ -21,6 +21,12 @@ spec:
           (optionally) an analytics slice (OpenPanel Org + default Project)
           and K8s isolation (Capsule Tenant CR), all in a per-Tenant namespace.
 
+          Hosted multi-tenant offerings may additionally opt in to an Argo CD
+          AppProject (`spec.argocd`), isolation guardrails (`spec.isolation` /
+          `spec.quotas`), and lifecycle states (`spec.lifecycle.state`). All
+          three are disabled or `active` by default so existing Tenant
+          manifests render identically.
+
           Adoption of existing external resources follows Crossplane's
           standard convention — set the underlying resource's id in the spec
           (e.g., `identity.zitadel.orgId: "..."` or
@@ -205,6 +211,225 @@ spec:
                       type: string
                     default: ["tenant-admin"]
 
+              argocd:
+                description: |
+                  Optional per-tenant Argo CD AppProject. Disabled by default
+                  so existing Tenant XRs render no Argo CD resources.
+                type: object
+                properties:
+                  enabled:
+                    description: |
+                      When true, composes an Argo CD AppProject
+                      (argoproj.io/v1alpha1) via provider-kubernetes,
+                      scoped to this tenant's namespace(s). Requires Argo CD
+                      installed on the target cluster.
+                    type: boolean
+                    default: false
+                  namespace:
+                    description: |
+                      Namespace that holds the AppProject. Defaults to
+                      `argocd`.
+                    type: string
+                    default: "argocd"
+                  sourceRepos:
+                    description: |
+                      Git repositories this tenant may deploy from. Defaults
+                      to an empty list (no sources allowed) rather than `*`.
+                      Set `["*"]` only when the tenant is explicitly trusted
+                      to pull from any repository.
+                    type: array
+                    items:
+                      type: string
+                    default: []
+                  destinations:
+                    description: |
+                      Allowed AppProject destinations. Defaults to the
+                      tenant's primary namespace on the in-cluster API
+                      server. Ignored (cleared) while lifecycle.state is
+                      suspended or archived.
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        namespace:
+                          type: string
+                        server:
+                          type: string
+                        name:
+                          type: string
+                    default: []
+                  clusterResourceWhitelist:
+                    description: |
+                      Cluster-scoped kinds the tenant may manage. Defaults
+                      to an empty list, which blocks cluster-wide
+                      escalation (no ClusterRole, CRD, Namespace, etc.).
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        group:
+                          type: string
+                        kind:
+                          type: string
+                      required:
+                      - group
+                      - kind
+                    default: []
+                  namespaceResourceWhitelist:
+                    description: |
+                      Namespaced kinds the tenant may manage. Defaults to
+                      all namespaced kinds (`*/*`) because destinations are
+                      already confined to tenant namespaces.
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        group:
+                          type: string
+                        kind:
+                          type: string
+                      required:
+                      - group
+                      - kind
+                    default: []
+                  roles:
+                    description: |
+                      Optional AppProject roles. When empty, the composition
+                      emits tenant-admin and tenant-member roles whose
+                      groups match the Zitadel claim format
+                      `<orgName>:<roleKey>` used by Capsule owners.
+                      Map those groups in Argo CD RBAC (`policy.csv` /
+                      scopes) so Zitadel admin/member grants line up with
+                      AppProject permissions. This XRD does not compose
+                      Argo CD ConfigMaps.
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        name:
+                          type: string
+                        description:
+                          type: string
+                          default: ""
+                        groups:
+                          type: array
+                          items:
+                            type: string
+                          default: []
+                        policies:
+                          type: array
+                          items:
+                            type: string
+                          default: []
+                      required:
+                      - name
+                    default: []
+
+              isolation:
+                description: |
+                  Optional tenant isolation guardrails. Disabled by default
+                  so existing Tenant XRs render identically.
+                type: object
+                properties:
+                  enabled:
+                    description: |
+                      When true, composes a default NetworkPolicy in the
+                      tenant's primary namespace: same-namespace traffic,
+                      Istio ingress/mesh gateway namespaces, and extra
+                      allowed namespaces/CIDRs are permitted; DNS egress
+                      to kube-system is explicitly allowed. When Capsule
+                      is also enabled, the same NetworkPolicy spec is set
+                      on Capsule Tenant.spec.networkPolicies so additional
+                      tenant namespaces inherit it.
+                    type: boolean
+                    default: false
+                  extraAllowedNamespaces:
+                    description: |
+                      Additional namespace names allowed to send ingress
+                      to tenant pods.
+                    type: array
+                    items:
+                      type: string
+                    default: []
+                  extraAllowedCIDRs:
+                    description: |
+                      Additional CIDRs allowed to send ingress to tenant
+                      pods.
+                    type: array
+                    items:
+                      type: string
+                    default: []
+                  istioNamespaces:
+                    description: |
+                      Namespaces whose pods may reach tenant workloads
+                      (Istio ingress / mesh gateway). Defaults to
+                      istio-system and istio-ingress.
+                    type: array
+                    items:
+                      type: string
+                    default: ["istio-system", "istio-ingress"]
+                  dnsNamespace:
+                    description: |
+                      Namespace that hosts cluster DNS. Defaults to
+                      kube-system. DNS egress (UDP/TCP 53) is allowed
+                      to this namespace.
+                    type: string
+                    default: "kube-system"
+
+              quotas:
+                description: |
+                  Optional default ResourceQuota and LimitRange. Disabled
+                  by default. When Capsule is enabled, quotas are written
+                  to Capsule Tenant.spec.resourceQuotas and
+                  spec.limitRanges so every tenant-created namespace
+                  inherits them. Otherwise ResourceQuota and LimitRange
+                  objects are composed in the primary namespace.
+                type: object
+                properties:
+                  enabled:
+                    description: |
+                      When true, apply the default (or overridden)
+                      ResourceQuota and LimitRange.
+                    type: boolean
+                    default: false
+                  resourceQuota:
+                    description: |
+                      ResourceQuota hard limits. Empty uses hosted-tenant
+                      defaults (cpu/memory/pods/pvc/object counts).
+                    type: object
+                    additionalProperties:
+                      type: string
+                    x-kubernetes-preserve-unknown-fields: true
+                  limitRange:
+                    description: |
+                      LimitRange limits list. Empty uses a Container
+                      default/defaultRequest/min/max profile.
+                    type: array
+                    items:
+                      type: object
+                      x-kubernetes-preserve-unknown-fields: true
+                    default: []
+
+              lifecycle:
+                description: |
+                  Tenant lifecycle. `active` (default) is identical to
+                  today's behavior. `suspended` and `archived` keep
+                  namespaces and the Zitadel org intact while locking
+                  down compute and deployability.
+                type: object
+                properties:
+                  state:
+                    description: |
+                      active: normal operation.
+                      suspended: freeze deployability (Capsule cordon
+                      when Capsule is enabled, pods quota 0, Argo CD
+                      destinations cleared) without deleting data.
+                      archived: same lockdown plus annotations/status
+                      marking the tenant for offboarding/export.
+                    type: string
+                    enum: ["active", "suspended", "archived"]
+                    default: "active"
+
               accounts:
                 description: |
                   Per-cloud Foundation refs. Echoed in status but NOT
@@ -352,6 +577,34 @@ spec:
                     type: boolean
                   tenantName:
                     type: string
+              argocd:
+                type: object
+                properties:
+                  enabled:
+                    type: boolean
+                  projectName:
+                    type: string
+                  namespace:
+                    type: string
+              isolation:
+                type: object
+                properties:
+                  enabled:
+                    type: boolean
+              quotas:
+                type: object
+                properties:
+                  enabled:
+                    type: boolean
+                  enforcement:
+                    type: string
+              lifecycle:
+                type: object
+                properties:
+                  state:
+                    type: string
+                  archived:
+                    type: boolean
               accounts:
                 type: object
                 properties:

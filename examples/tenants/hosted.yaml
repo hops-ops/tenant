@@ -1,0 +1,37 @@
+# Hosted multi-tenant Tenant — identity + analytics + Capsule isolation
+# plus the opt-in hosted-offering slices: Argo CD AppProject, NetworkPolicy
+# isolation, Capsule-native quotas/limitRanges, and lifecycle.state=active.
+#
+# Existing Tenant manifests that omit spec.argocd / spec.isolation /
+# spec.quotas / spec.lifecycle continue to render exactly as before.
+apiVersion: hops.ops.com.ai/v1alpha1
+kind: Tenant
+metadata:
+  name: ops-com-ai
+  namespace: default
+spec:
+  clusterName: pat-local
+  type: business
+  display:
+    name: "ops.com.ai"
+    primaryDomain: ops.com.ai
+  identity:
+    zitadel: {}
+  analytics:
+    openpanel:
+      enabled: true
+  capsule:
+    enabled: true
+    userGroups: [tenant-admin]
+  argocd:
+    enabled: true
+    namespace: argocd
+    sourceRepos:
+      - https://github.com/hops-ops/ops-com-ai.git
+  isolation:
+    enabled: true
+    extraAllowedNamespaces: [monitoring]
+  quotas:
+    enabled: true
+  lifecycle:
+    state: active
