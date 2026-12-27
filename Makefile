@@ -24,7 +24,10 @@ build:
 EXAMPLES := \
     examples/tenants/standard.yaml:: \
     examples/tenants/adopt.yaml:: \
-    examples/tenants/minimal.yaml::
+    examples/tenants/minimal.yaml:: \
+    examples/tenants/hosted.yaml:: \
+    examples/tenants/suspended.yaml:: \
+    examples/tenants/archived.yaml::
 
 # Render all examples (parallel execution, output shown per-job when complete)
 render\:all:

@@ -85,10 +85,49 @@
   {{- end }}
 {{- end }}
 
+{{- $argocdReady := true }}
+{{- if $state.argocd.enabled }}
+  {{- $argocdReady = false }}
+  {{- $argocdEntry := get $observed "argocd-appproject" | default dict }}
+  {{- $argocdResource := $argocdEntry.resource | default dict }}
+  {{- $argocdConditions := (($argocdResource.status | default dict).conditions | default list) }}
+  {{- range $argocdConditions }}
+    {{- if and (eq .type "Ready") (eq .status "True") }}
+      {{- $argocdReady = true }}
+    {{- end }}
+  {{- end }}
+{{- end }}
+
+{{- $isolationReady := true }}
+{{- if $state.isolation.enabled }}
+  {{- $isolationReady = false }}
+  {{- $npEntry := get $observed "isolation-network-policy" | default dict }}
+  {{- $npResource := $npEntry.resource | default dict }}
+  {{- $npConditions := (($npResource.status | default dict).conditions | default list) }}
+  {{- range $npConditions }}
+    {{- if and (eq .type "Ready") (eq .status "True") }}
+      {{- $isolationReady = true }}
+    {{- end }}
+  {{- end }}
+{{- end }}
+
+{{- $quotasReady := true }}
+{{- if and $state.quotas.apply (not $state.capsule.enabled) }}
+  {{- $quotasReady = false }}
+  {{- $quotaEntry := get $observed "isolation-resource-quota" | default dict }}
+  {{- $quotaResource := $quotaEntry.resource | default dict }}
+  {{- $quotaConditions := (($quotaResource.status | default dict).conditions | default list) }}
+  {{- range $quotaConditions }}
+    {{- if and (eq .type "Ready") (eq .status "True") }}
+      {{- $quotasReady = true }}
+    {{- end }}
+  {{- end }}
+{{- end }}
+
 # ==============================================================================
 # Aggregate Tenant readiness
 # ==============================================================================
-{{- $tenantReady := and $namespaceReady (ne $orgId "") $capsuleReady }}
+{{- $tenantReady := and $namespaceReady (ne $orgId "") $capsuleReady $argocdReady $isolationReady $quotasReady }}
 {{- if not $state.zitadel.defaultProjectSkip }}
   {{- $tenantReady = and $tenantReady (ne $projectId "") }}
 {{- end }}

@@ -7,6 +7,7 @@ apiVersion: org.zitadel.m.crossplane.io/v1alpha1
 kind: Org
 metadata:
   name: ops-com-ai-org
+  namespace: default
   annotations:
     crossplane.io/composition-resource-name: zitadel-org
 status:
@@ -20,6 +21,7 @@ apiVersion: organization.openpanel.m.crossplane.io/v1alpha1
 kind: Organization
 metadata:
   name: ops-com-ai-openpanel-org
+  namespace: default
   annotations:
     crossplane.io/composition-resource-name: openpanel-org
 status:

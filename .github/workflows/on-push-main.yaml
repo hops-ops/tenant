@@ -27,9 +27,12 @@ jobs:
     with:
       examples: |
         [
-          { "example": "examples/tenants/standard.yaml", "api_path": "apis/tenants" },
-          { "example": "examples/tenants/adopt.yaml",    "api_path": "apis/tenants" },
-          { "example": "examples/tenants/minimal.yaml",  "api_path": "apis/tenants" }
+          { "example": "examples/tenants/standard.yaml",  "api_path": "apis/tenants" },
+          { "example": "examples/tenants/adopt.yaml",     "api_path": "apis/tenants" },
+          { "example": "examples/tenants/minimal.yaml",   "api_path": "apis/tenants" },
+          { "example": "examples/tenants/hosted.yaml",    "api_path": "apis/tenants" },
+          { "example": "examples/tenants/suspended.yaml", "api_path": "apis/tenants" },
+          { "example": "examples/tenants/archived.yaml",  "api_path": "apis/tenants" }
         ]
       error_on_missing_schemas: true
 

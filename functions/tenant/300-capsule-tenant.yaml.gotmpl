@@ -11,6 +11,14 @@
 # Capsule webhook checks the OIDC token's claims when a user creates
 # resources in the tenant's namespace.
 #
+# Capsule v0.16.1 (tenant-stack default chart) natively supports:
+#   spec.resourceQuotas / spec.limitRanges / spec.networkPolicies
+#     — inherited by every namespace created in the Tenant
+#   spec.cordoned
+#     — freezes CREATE/UPDATE/DELETE by Capsule users (0.16 administration)
+#   spec.preventDeletion
+#     — rejects deletion of the Tenant CR
+#
 
 {{- if $state.capsule.enabled }}
 {{- $firstOwnerRole := index $state.capsule.userGroups 0 }}
@@ -33,14 +41,50 @@ spec:
         labels:
           hops.ops.com.ai/managed: "true"
           hops.ops.com.ai/tenant: {{ $state.name | quote }}
+          {{- if $state.lifecycle.locked }}
+          hops.ops.com.ai/lifecycle-state: {{ $state.lifecycle.state | quote }}
+          {{- end }}
+        {{- if $state.lifecycle.archived }}
+        annotations:
+          hops.ops.com.ai/archived: "true"
+          hops.ops.com.ai/offboarding: "export-before-delete"
+        {{- end }}
       spec:
         owners:
           - kind: Group
             name: {{ printf "%s:%s" $state.zitadel.orgName $firstOwnerRole | quote }}
+        {{- if $state.lifecycle.locked }}
+        cordoned: true
+        preventDeletion: true
+        {{- end }}
         namespaceOptions:
           additionalMetadataList:
             - labels:
                 hops.ops.com.ai/tenant: {{ $state.name | quote }}
+                {{- if $state.lifecycle.locked }}
+                hops.ops.com.ai/lifecycle-state: {{ $state.lifecycle.state | quote }}
+                {{- end }}
+              {{- if $state.lifecycle.archived }}
+              annotations:
+                hops.ops.com.ai/archived: "true"
+                hops.ops.com.ai/offboarding: "export-before-delete"
+              {{- end }}
+        {{- if $state.quotas.apply }}
+        resourceQuotas:
+          scope: Tenant
+          items:
+            - hard: {{ $state.quotas.resourceQuotaHard | toJson }}
+        {{- if $state.quotas.enabled }}
+        limitRanges:
+          items:
+            - limits: {{ $state.quotas.limitRangeLimits | toJson }}
+        {{- end }}
+        {{- end }}
+        {{- if $state.isolation.enabled }}
+        networkPolicies:
+          items:
+            - {{ $state.isolation.networkPolicySpec | toJson }}
+        {{- end }}
   providerConfigRef:
     name: {{ $state.providerConfigRefs.kubernetes.name | quote }}
     kind: {{ $state.providerConfigRefs.kubernetes.kind | quote }}

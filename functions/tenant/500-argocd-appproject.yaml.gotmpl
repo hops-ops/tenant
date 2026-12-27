@@ -1,0 +1,71 @@
+# code: language=yaml
+#
+# Per-tenant Argo CD AppProject (argoproj.io/v1alpha1) — only when
+# spec.argocd.enabled. Rendered as a provider-kubernetes Object, matching
+# the other Kubernetes manifests composed by this XR.
+#
+# Defaults are intentionally tight:
+#   - sourceRepos: [] (not "*") until the operator lists allowed repos
+#   - destinations: the tenant primary namespace only
+#   - clusterResourceWhitelist: [] (no cluster-scoped kinds)
+#   - namespaceResourceWhitelist: */* (namespaced kinds only)
+#
+# RBAC / Zitadel group mapping:
+#   Default AppProject roles bind groups "<zitadelOrg>:<roleKey>", the same
+#   claim format Capsule owners use. Map those Zitadel groups in Argo CD
+#   RBAC (argocd-rbac-cm policy.csv / scopes) — this composition does not
+#   mutate Argo CD ConfigMaps.
+#
+# lifecycle suspended/archived clears destinations so the project cannot
+# sync into any namespace. The AppProject itself is retained.
+#
+
+{{- if $state.argocd.enabled }}
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-argocd-appproject
+  annotations:
+    {{ setResourceNameAnnotation "argocd-appproject" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    manifest:
+      apiVersion: argoproj.io/v1alpha1
+      kind: AppProject
+      metadata:
+        name: {{ $state.name | quote }}
+        namespace: {{ $state.argocd.namespace | quote }}
+        labels:
+          hops.ops.com.ai/managed: "true"
+          hops.ops.com.ai/tenant: {{ $state.name | quote }}
+          {{- if $state.lifecycle.locked }}
+          hops.ops.com.ai/lifecycle-state: {{ $state.lifecycle.state | quote }}
+          {{- end }}
+        annotations:
+          hops.ops.com.ai/argocd-rbac-note: {{ printf "Map Zitadel groups %s:<role> to AppProject roles via Argo CD RBAC (policy.csv / scopes). Capsule owners use the same <org>:<role> claim format." $state.zitadel.orgName | quote }}
+          {{- if $state.lifecycle.archived }}
+          hops.ops.com.ai/archived: "true"
+          hops.ops.com.ai/offboarding: "export-before-delete"
+          {{- end }}
+      spec:
+        description: {{ printf "AppProject for tenant %s" $state.name | quote }}
+        sourceRepos: {{ $state.argocd.sourceRepos | toJson }}
+        destinations: {{ $state.argocd.destinations | toJson }}
+        clusterResourceWhitelist: {{ $state.argocd.clusterResourceWhitelist | toJson }}
+        namespaceResourceWhitelist: {{ $state.argocd.namespaceResourceWhitelist | toJson }}
+        roles:
+          {{- range $role := $state.argocd.roles }}
+          - name: {{ $role.name | quote }}
+            {{- if $role.description }}
+            description: {{ $role.description | quote }}
+            {{- end }}
+            groups: {{ $role.groups | default (list) | toJson }}
+            policies: {{ $role.policies | default (list) | toJson }}
+          {{- end }}
+  providerConfigRef:
+    name: {{ $state.providerConfigRefs.kubernetes.name | quote }}
+    kind: {{ $state.providerConfigRefs.kubernetes.kind | quote }}
+{{- end }}
